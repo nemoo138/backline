@@ -8,10 +8,10 @@
 
 ## 本地回调示例
 
-从源码安装并运行的命令见[仓库首页](https://github.com/nemoo138/backline/blob/evobackline/README.md#本地回调示例)。如果手头已有 0.2.0 wheel，在 Linux 上激活 Python 3.11+ 虚拟环境，进入 wheel 所在目录后运行以下命令。示例启动时需要支持 C++20 的 `c++` 编译器。
+从源码安装并运行的命令见[仓库首页](https://github.com/nemoo138/backline/blob/evobackline/README.md#本地回调示例)。如果手头已有 0.2.1 wheel，在 Linux 上激活 Python 3.11+ 虚拟环境，进入 wheel 所在目录后运行以下命令。示例启动时需要支持 C++20 的 `c++` 编译器。
 
 ```bash
-python -m pip install ./backline_decoder_runtime-0.2.0-py3-none-any.whl
+python -m pip install ./backline_decoder_runtime-0.2.1-py3-none-any.whl
 python -m backline_decoder_runtime.demo
 ```
 
@@ -79,6 +79,8 @@ with NativeBatchCallback(bridge, decode_batch, request_size=720,
             raise RuntimeError(binding.error or f"Backline collect failed for {shot}")
         predictions.append(int(value))
 ```
+
+本地 CPU 的 memcpy 控制器会在创建 `exchange` 时自动构建分片适配器。每次调用共用一个 8 字节回复缓冲区，逐片提交并检查回复。行宽能被 8 整除时直接读取输入矩阵，其他行宽先在每行末尾补零。
 
 示例中的 `rows` 是调用方的 48×720 uint8 输入。调用方提供
 `model_predict`、原生库 `bridge`、连接该库的双线 Backline 设备 `device` 和提交、领取函数。

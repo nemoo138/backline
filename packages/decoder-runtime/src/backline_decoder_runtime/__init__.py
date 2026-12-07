@@ -3,5 +3,5 @@ from .native_callback import CALLBACK, NativeBatchCallback, NativeCallback
 from .exchange import build_exchange
 from .build import build_coprocessor
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = ["CALLBACK", "NativeCallback", "NativeBatchCallback", "build_exchange", "build_coprocessor"]

@@ -75,7 +75,7 @@ python -m pip install --no-deps --no-build-isolation -e ./packages/decoder-runti
 
 ```bash
 python -m pip wheel --no-deps --no-build-isolation ./packages/decoder-runtime --wheel-dir ./dist
-python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.2.0-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.2.1-py3-none-any.whl
 python -m unittest discover -s packages/decoder-runtime/tests -v
 python -m backline_decoder_runtime.demo
 python demos/demo_decoder_callback.py
@@ -85,7 +85,7 @@ python demos/demo_decoder_callback.py
 
 ## 版本与发布
 
-当前 runtime 版本为 `0.2.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
+当前 runtime 版本为 `0.2.1`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
 发布时在你自己的 Backline fork 中审核、提交、测试，再按 Git 规范创建语义化版本
 附注 tag，并把 wheel 和 SHA256 上传到对应 Release。不要使用官方项目的发布地址
 冒充自己的包，也不要覆盖已经发布的同版本文件。
