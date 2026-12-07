@@ -1,12 +1,13 @@
 """Wire/ABI regression tests using Python and a C++ compiler."""
 import ctypes
+import os
 from pathlib import Path
 import struct
 import tempfile
 import threading
 import unittest
 
-from backline_decoder_runtime import CALLBACK, NativeCallback
+from backline_decoder_runtime import CALLBACK, NativeBatchCallback, NativeCallback, build_exchange
 
 
 class NativeTests(unittest.TestCase):
@@ -170,6 +171,117 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 with NativeCallback(self.bridge, lambda _: 1, queue_depth=capacity):
                     self.fail("invalid queue capacity accepted")
+
+    def test_batch_preserves_fifo_and_flushes_on_collect_or_close(self):
+        counts = []
+        def predict(data, count):
+            counts.append(count)
+            return [data[i * 9] % 2 for i in range(count)]
+        with NativeBatchCallback(self.bridge, predict, request_size=9,
+                                 queue_depth=3, batch_size=3) as binding:
+            self.assertEqual(self.call(struct.pack("<II", 10, 1), 1)[1], 1)
+            for shot in range(3):
+                self.assertEqual(self.submit(bytes([shot]) * 9, shot)[1], 0)
+            self.assertEqual(self.submit(bytes(9), 3)[1], 3)
+            for shot in (1, 0, 2):
+                self.assertEqual(self.call(struct.pack("<Q", shot), 4)[:2], bytes([shot % 2, 0]))
+            self.assertEqual(self.submit(bytes([3]) * 9, 3)[1], 0)
+            self.assertEqual(self.call(struct.pack("<Q", 3), 4)[:2], bytes([1, 0]))
+            self.assertEqual(self.submit(bytes([4]) * 9, 4)[1], 0)
+        self.assertIsNone(binding.error)
+        self.assertEqual(counts, [3, 1, 1])
+        self.assertEqual([bytes.fromhex(c["request_hex"])[0] for c in binding.calls], list(range(5)))
+        self.assertEqual(len({c["thread_id"] for c in binding.calls}), 1)
+        with NativeCallback(self.bridge, lambda row: row[0], 8, queue_depth=1):
+            self.assertEqual(self.submit(bytes(8), 0)[1], 0)
+            self.assertEqual(self.call(bytes(8), 4)[:2], bytes(2))
+
+    def test_failed_batch_returns_errors_and_next_batch_can_complete(self):
+        def predict(data, count):
+            if data[0] == 0:
+                raise ValueError("decoder failed")
+            return [data[0]] * count
+        with NativeBatchCallback(self.bridge, predict, request_size=8,
+                                 queue_depth=2, batch_size=2) as binding:
+            for shot, byte in enumerate([0, 0, 5, 5, 1, 1]):
+                self.assertEqual(self.submit(bytes([byte]) * 8, shot)[1], 0)
+                if shot % 2:
+                    for old in (shot - 1, shot):
+                        reply = self.call(struct.pack("<Q", old), 4)
+                        self.assertEqual(reply[1], 0 if byte == 1 else 2)
+                    if shot == 1:
+                        self.assertIn("decoder failed", binding.error)
+            self.assertEqual(len(binding.calls), 2)
+
+    @unittest.skipUnless(os.getenv("BACKLINE_TEST_QJIT") == "1", "requires Backline-enabled Catalyst")
+    def test_compiled_exchange_collects_then_submits_and_reports_status(self):
+        import numpy as np
+        import pennylane as qp
+        from uuid import uuid4
+        from backline_decoder_runtime import build_coprocessor
+
+        symbol = "decoder_" + uuid4().hex
+        library = build_coprocessor(Path(self.temp.name) / (symbol + ".so"), entry_symbol=symbol)
+        bridge = ctypes.CDLL(str(library))
+        self.fn = getattr(bridge, symbol)
+        self.fn.argtypes = self.__class__.fn.argtypes
+        self.fn.restype = ctypes.c_size_t
+        device = qp.Backline(
+            controller=qp.Controller(name="cpu-controller", device=qp.device("lightning.qubit", wires=2)),
+            coprocessors=[qp.Coprocessor(name="cpu", hardware="cpu",
+                          coprocessor_fn=qp.CoprocessorFunction(symbol, lib_path=str(library)))],
+            transport="memcpy")
+        exchange = build_exchange(device, request_size=9, exchange_size=3)
+        rows = np.arange(27, dtype=np.uint8).reshape(3, 9)
+        with NativeBatchCallback(bridge, lambda data, n: [data[i * 9] % 2 for i in range(n)],
+                                 request_size=9, queue_depth=3, batch_size=2) as binding:
+            for shot in range(3):
+                self.assertEqual(self.submit(bytes([shot + 1]) * 9, shot)[1], 0)
+            bits = exchange(rows, np.uint64(0), np.uint64(3))
+            np.testing.assert_array_equal(np.ravel(bits), [1, 0, 1, 0])
+            for shot in range(3, 6):
+                self.assertEqual(self.call(struct.pack("<Q", shot), 4)[:2], bytes([(shot - 3) % 2, 0]))
+            self.assertEqual([call["request_hex"] for call in binding.calls[3:]],
+                             [row.tobytes().hex() for row in rows])
+            bits = exchange(rows, np.uint64(1 << 32), np.uint64(6))
+            self.assertEqual(np.ravel(bits)[-1], 1)
+
+    @unittest.skipUnless(os.getenv("BACKLINE_TEST_QJIT") == "1", "requires Backline-enabled Catalyst")
+    def test_default_exchange_preserves_rows_and_error_status(self):
+        import numpy as np
+        import pennylane as qp
+        from uuid import uuid4
+        from backline_decoder_runtime import build_coprocessor
+
+        root = Path(self.temp.name)
+        symbol = "direct_" + uuid4().hex
+        bridge_lib = build_coprocessor(root / (symbol + ".so"), entry_symbol=symbol)
+        bridge = ctypes.CDLL(str(bridge_lib))
+        self.fn = getattr(bridge, symbol)
+        self.fn.argtypes = self.__class__.fn.argtypes
+        self.fn.restype = ctypes.c_size_t
+        device = qp.Backline(
+            controller=qp.Controller(name="controller", device=qp.device("lightning.qubit", wires=2)),
+            coprocessors=[qp.Coprocessor(name="cpu", hardware="cpu",
+                          coprocessor_fn=qp.CoprocessorFunction(symbol, lib_path=str(bridge_lib)))],
+            transport="memcpy")
+        exchange = build_exchange(device, request_size=24, exchange_size=3)
+        rows = np.arange(144, dtype=np.uint8).reshape(6, 24)
+        def predict(data, count):
+            return [data[i * 24] % 2 for i in range(count)]
+        with NativeBatchCallback(bridge, predict, request_size=24, queue_depth=3, batch_size=2) as binding:
+            for i in range(3):
+                self.assertEqual(self.submit(bytes([i]) * 24, i)[1], 0)
+            for i in (0, 3):
+                reply = exchange(rows[i:i + 3], np.uint64(i), np.uint64(i + 3))
+                expected = [0, 1, 0] if i == 0 else [0, 0, 0]
+                np.testing.assert_array_equal(np.ravel(reply), expected + [0])
+            for i in range(6, 9):
+                self.assertEqual(self.call(struct.pack("<Q", i), 4)[:2], bytes(2))
+            self.assertEqual([call["request_hex"] for call in binding.calls[3:]],
+                             [row.tobytes().hex() for row in rows])
+            bad = exchange(rows[:3], np.uint64(1 << 32), np.uint64(9))
+            self.assertEqual(np.ravel(bad)[-1], 1)
 
     def test_short_request_and_output_do_not_overrun_buffers(self):
         with NativeCallback(self.bridge, lambda payload: 1):

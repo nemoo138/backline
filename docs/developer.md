@@ -23,7 +23,7 @@
 | AQ2/Ising 模型构造、权重加载、CPU/GPU 推理 | EvoDecode |
 | 实验配置、预测对比和结果报告 | EvoDecode |
 
-共享包接收字节数据，调用应用提供的 Python 函数，当前回调要求返回 **0 或 1**。
+共享包接收字节数据，调用应用提供的 Python 函数，逐条回调返回一个二值预测，批量回调按输入顺序为每条请求返回一个二值预测。
 它不解释数据对应哪种模型，也不决定模型如何分块推理。
 旧的 EvoDecode 专用演示和模型适配器已经移除，本仓库不分发模型权重或本地实验结果。
 
@@ -75,17 +75,17 @@ python -m pip install --no-deps --no-build-isolation -e ./packages/decoder-runti
 
 ```bash
 python -m pip wheel --no-deps --no-build-isolation ./packages/decoder-runtime --wheel-dir ./dist
-python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.1.1-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.2.1-py3-none-any.whl
 python -m unittest discover -s packages/decoder-runtime/tests -v
 python -m backline_decoder_runtime.demo
 python demos/demo_decoder_callback.py
 ```
 
-修改 xbuild 时按[子目录规则](../config/xbuild/AGENTS.md)验证相应目标。协议测试覆盖分片、队列、回调错误与清理；跨库验证还要在 EvoDecode 运行 SDK 回放。
+修改 xbuild 时按[子目录规则](../config/xbuild/AGENTS.md)验证相应目标。协议测试覆盖分片、队列、回调错误与清理；在支持 Backline 的 PennyLane/Catalyst 环境中设置 `BACKLINE_TEST_QJIT=1` 可一并验证编译交换；跨库验证还要在 EvoDecode 运行 SDK 回放。
 
 ## 版本与发布
 
-当前 runtime 版本为 `0.1.1`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
+当前 runtime 版本为 `0.2.1`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
 发布时在你自己的 Backline fork 中审核、提交、测试，再按 Git 规范创建语义化版本
 附注 tag，并把 wheel 和 SHA256 上传到对应 Release。不要使用官方项目的发布地址
 冒充自己的包，也不要覆盖已经发布的同版本文件。
@@ -94,8 +94,7 @@ python demos/demo_decoder_callback.py
 CPU 清单及安装脚本中的期望版本，安装新的 wheel 后运行集成测试。涉及协议变化时
 需要同时更新调用方，不能只改版本号。
 
-测试：`tests/test_protocol.py` 和从演示迁入的 `tests/test_adapter.py` 共 17 项，
-验证分片、ABI、会话入口符号及其命名、队列容量、shot ID、回调错误、线程与清理。EvoDecode 保留自己的集成测试。
+`tests/test_protocol.py` 和 `tests/test_adapter.py` 验证分片、ABI、会话入口符号及其命名、队列容量、shot ID、回调错误、线程与清理。EvoDecode 保留自己的集成测试。
 源码继承 Apache-2.0 许可，见 [LICENSE](../packages/decoder-runtime/LICENSE) 和包内 [NOTICE](../packages/decoder-runtime/src/backline_decoder_runtime/NOTICE)。
 
 [构建元数据](../packages/decoder-runtime/pyproject.toml) · [协议测试](../packages/decoder-runtime/tests/test_protocol.py) · [回调测试](../packages/decoder-runtime/tests/test_adapter.py)

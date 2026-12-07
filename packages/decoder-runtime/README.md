@@ -8,10 +8,10 @@
 
 ## 本地回调示例
 
-从源码安装并运行的命令见[仓库首页](https://github.com/nemoo138/backline/blob/evobackline/README.md#本地回调示例)。如果手头已有 0.1.1 wheel，在 Linux 上激活 Python 3.11+ 虚拟环境，进入 wheel 所在目录后运行以下命令。示例启动时需要支持 C++20 的 `c++` 编译器。
+从源码安装并运行的命令见[仓库首页](https://github.com/nemoo138/backline/blob/evobackline/README.md#本地回调示例)。如果手头已有 0.2.1 wheel，在 Linux 上激活 Python 3.11+ 虚拟环境，进入 wheel 所在目录后运行以下命令。示例启动时需要支持 C++20 的 `c++` 编译器。
 
 ```bash
-python -m pip install ./backline_decoder_runtime-0.1.1-py3-none-any.whl
+python -m pip install ./backline_decoder_runtime-0.2.1-py3-none-any.whl
 python -m backline_decoder_runtime.demo
 ```
 
@@ -48,6 +48,50 @@ assert parity(bytes([1]) + bytes(range(1, 25))) == 1
 在示例的 `with NativeCallback(bridge, parity, request_size=25, queue_depth=2) as binding:` 中，`bridge` 是已加载的共享库，`request_size` 是回调期望收到的有效字节数，`queue_depth` 是最多可同时占用的请求槽数。将原来的提交和领取代码保留在 `with` 块内。分片、提交编号和领取结果的完整写法见 [demo.py](https://github.com/nemoo138/backline/blob/evobackline/packages/decoder-runtime/src/backline_decoder_runtime/demo.py)。
 
 如果收到的长度不符、回调抛出异常，或返回值转换成整数后超出 0、1，绑定会将异常堆栈记录在 `binding.error`。排查时先看这里。共享库的入口签名和会话清理见[开发者指南](https://github.com/nemoo138/backline/blob/evobackline/docs/developer.md)。
+
+## 批量回调和编译内交换
+
+在队列深度 32、每批最多 16 条、每条 720 字节的回放中，可以这样绑定批量解码器：
+
+```python
+import numpy as np
+from backline_decoder_runtime import NativeBatchCallback, build_exchange
+
+def decode_batch(data, count):
+    rows = np.frombuffer(data, dtype=np.uint8).reshape(count, 720)
+    return model_predict(rows)  # 按输入顺序返回 count 个整数 0 或 1
+
+exchange = build_exchange(device, request_size=720, exchange_size=16)
+with NativeBatchCallback(bridge, decode_batch, request_size=720,
+                         queue_depth=32, batch_size=16) as binding:
+    # 先用现有提交接口发送编号 0 至 31，这些结果占用 32 个槽。
+    for shot in range(32):
+        if np.asarray(submit(rows[shot], np.uint64(shot))).item():
+            raise RuntimeError(f"Backline submit failed for {shot}")
+    # 同一个编译调用依次领取 0 至 15，并逐个补入 32 至 47。
+    reply = np.asarray(exchange(rows[32:48], np.uint64(0), np.uint64(32))).ravel()
+    if reply[-1]:
+        raise RuntimeError(binding.error or "Backline exchange failed")
+    predictions = reply[:-1].tolist()
+    for shot in range(16, 48):
+        value, status = np.asarray(collect(np.uint64(shot))).ravel()
+        if status:
+            raise RuntimeError(binding.error or f"Backline collect failed for {shot}")
+        predictions.append(int(value))
+```
+
+本地 CPU 的 memcpy 控制器会在创建 `exchange` 时自动构建分片适配器。每次调用共用一个 8 字节回复缓冲区，逐片提交并检查回复。行宽能被 8 整除时直接读取输入矩阵，其他行宽先在每行末尾补零。
+
+示例中的 `rows` 是调用方的 48×720 uint8 输入。调用方提供
+`model_predict`、原生库 `bridge`、连接该库的双线 Backline 设备 `device` 和提交、领取函数。
+`build_exchange` 需要支持 Backline 的 PennyLane/Catalyst 和 JAX 64 位整数。
+`exchange_size` 决定一次编译调用处理几对请求，`batch_size` 决定原生工作线程一次交给模型几条。
+每个分片仍传 8 字节。队列预填后按先领后交的顺序复用槽位，最后一组可用逐条领取和提交收尾。
+
+工作线程按 FIFO 合批。领取尚在队列中的请求或关闭绑定时，线程可处理不足一批的请求。
+每批共享一次解码起止时间，`binding.calls` 按请求保留输入和预测。批量函数抛出异常、
+返回的数量有误或含非法预测时，该批每条领取均返回错误。编译交换末位汇总整组协议错误，
+出现错误时结束该会话，部分提交可能已生效。
 
 <a id="两个仓库如何使用"></a><a id="职责边界"></a>
 

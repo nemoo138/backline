@@ -23,3 +23,17 @@ def build_coprocessor(output: Path, *, compiler: str = "c++",
         subprocess.run([executable, "-std=c++20", "-O2", "-shared", "-fPIC", "-pthread",
                         f"-DEVODECODE_ENTRY_SYMBOL={entry_symbol}", str(source), "-o", str(output)], check=True)
     return output
+
+
+def _build_fragment_stage(output: Path, *, compiler: str = "c++") -> Path:
+    """Build the controller-side adapter against the active Catalyst transport."""
+    from catalyst.utils.runtime_environment import get_lib_path
+
+    lib = Path(get_lib_path("runtime", "RUNTIME_LIB_DIR")).resolve()
+    output = Path(output).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with as_file(files("backline_decoder_runtime").joinpath("fragment_stage.cpp")) as source:
+        subprocess.run([compiler, "-std=c++20", "-O2", "-shared", "-fPIC", str(source),
+                        f"-L{lib}", f"-Wl,-rpath,{lib}", "-Wl,-z,defs", "-lrt_transport",
+                        "-o", str(output)], check=True)
+    return output
