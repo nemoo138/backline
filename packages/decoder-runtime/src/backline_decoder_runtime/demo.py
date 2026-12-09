@@ -1,10 +1,12 @@
 """Run a Tier 1 direct-buffer callback on a local CPU."""
 import argparse
 import ctypes
+from importlib.resources import as_file, files
 from pathlib import Path
+import subprocess
 import tempfile
 
-from . import DirectSession, build_coprocessor
+from . import DirectSession
 
 
 def main():
@@ -13,7 +15,11 @@ def main():
     args = parser.parse_args()
     if args.echo:
         with tempfile.TemporaryDirectory() as directory:
-            bridge = ctypes.CDLL(str(build_coprocessor(Path(directory) / "echo.so")))
+            library = Path(directory) / "echo.so"
+            with as_file(files(__package__).joinpath("direct_echo.cpp")) as source:
+                subprocess.run(["c++", "-std=c++20", "-shared", "-fPIC", str(source),
+                                "-o", str(library)], check=True)
+            bridge = ctypes.CDLL(str(library))
             with DirectSession.from_native(bridge, "backline_direct_echo8", request_size=8) as session:
                 if list(session.call(bytes(8) + bytes([1]) + bytes(7))) != [0, 1]:
                     raise RuntimeError("compiled echo returned incorrect predictions")

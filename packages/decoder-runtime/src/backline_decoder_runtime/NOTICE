@@ -1,6 +1,6 @@
 Shared decoder runtime extracted from the local Backline Demo 1b support code.
 Original paths: demos/evodecode/coprocessor.cpp and native_callback.py.
-Initial extraction: 2026-09-28. The wire ABI and callback are unchanged.
+Initial extraction: 2026-09-28. The initial release preserved the original wire ABI and callback.
 Tier 2 local RC transport is a fork-specific implementation. Reference: PennyLaneAI/catalyst
 94ba0839ce21d695fae1ca93e4e175a71344708f, runtime/lib/transport/rdma/common.
 Maintained in the Backline fork under packages/decoder-runtime.

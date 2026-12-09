@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "backline-decoder-runtime"
-version = "0.7.0"
+version = "0.8.0"
 description = "Local and remote CPU/GPU transports and decoder callbacks maintained by the Backline fork"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,4 +17,4 @@ classifiers = ["Operating System :: POSIX :: Linux"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-backline_decoder_runtime = ["remote_verbs.c", "local_gpu_transport.hpp", "local_gpu_echo.cu", "rdma.cpp", "coprocessor.cpp", "fragment_stage.cpp", "NOTICE"]
+backline_decoder_runtime = ["remote_verbs.c", "local_gpu_transport.hpp", "local_gpu_echo.cu", "rdma.cpp", "direct_echo.cpp", "NOTICE"]
