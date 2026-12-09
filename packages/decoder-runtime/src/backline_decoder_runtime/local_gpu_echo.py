@@ -6,15 +6,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from .direct import DirectSession
+from .rdma import _build_rdma_bridge
 
 
 def _build(tmp, hip, arch, rdma):
     source = Path(__file__).resolve().parent
     flags = []
     if rdma:
-        subprocess.run(["c++", "-std=c++20", "-shared", "-O2", "-fPIC", str(source / "rdma.cpp"),
-                        "-Wl,-z,defs", "-l:libibverbs.so.1", "-o", str(tmp / "libecho_verbs.so")],
-                       check=True)
+        _build_rdma_bridge(tmp / "libecho_verbs.so")
         flags += ["-DBACKLINE_GPU_VERBS", "-L" + str(tmp), "-lecho_verbs"]
         if hip:
             flags.append("-Wl,-rpath," + str(tmp))

@@ -11,15 +11,20 @@ from weakref import finalize
 from .direct import DirectSession
 
 
+def _build_rdma_bridge(output: Path, *, capture_output: bool = False) -> None:
+    source = files(__package__).joinpath("rdma.cpp")
+    with as_file(source) as src:
+        subprocess.run(["c++", "-std=c++20", "-shared", "-O2", "-fPIC", str(src),
+                        "-Wl,-z,defs", "-l:libibverbs.so.1", "-o", str(output)],
+                       check=True, capture_output=capture_output, text=True)
+
+
 @lru_cache(maxsize=1)
 def _verbs():
-    source = files("backline_decoder_runtime").joinpath("rdma.cpp")
-    with TemporaryDirectory(prefix="backline-verbs-") as tmp, as_file(source) as src:
+    with TemporaryDirectory(prefix="backline-verbs-") as tmp:
         so = Path(tmp) / "rdma.so"
         try:
-            subprocess.run(["c++", "-std=c++20", "-shared", "-O2", "-fPIC", str(src),
-                            "-Wl,-z,defs", "-l:libibverbs.so.1", "-o", str(so)],
-                           check=True, capture_output=True, text=True)
+            _build_rdma_bridge(so, capture_output=True)
         except (OSError, subprocess.CalledProcessError) as exc:
             raise RuntimeError(f"RDMA bridge requires c++, verbs headers and libibverbs.so.1: "
                                f"{getattr(exc, 'stderr', '') or exc}") from exc
