@@ -213,6 +213,8 @@ cd ~/backline/demos
 
 ## 第 2 档：单机 RDMA 演示 1a
 
+使用 EvoBackline SDK 时，先运行[单机 RDMA echo](packages/decoder-runtime/README.md#tier-2-rdma)。下文是上游 Catalyst 演示。
+
 演示 1a 的两端位于同一进程，通过 Soft-RoCE 或回环设备完成一次 RDMA 往返通信。
 
 ```bash

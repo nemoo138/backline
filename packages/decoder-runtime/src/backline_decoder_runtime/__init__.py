@@ -2,7 +2,8 @@
 from .native_callback import CALLBACK, CompiledBatchCallback, NativeBatchCallback, NativeCallback
 from .exchange import build_exchange
 from .direct import DirectSession
+from .rdma import RdmaSession
 from .build import build_coprocessor
 
-__version__ = "0.4.0"
-__all__ = ["DirectSession", "CALLBACK", "CompiledBatchCallback", "NativeCallback", "NativeBatchCallback", "build_exchange", "build_coprocessor"]
+__version__ = "0.5.0"
+__all__ = ["RdmaSession", "DirectSession", "CALLBACK", "CompiledBatchCallback", "NativeCallback", "NativeBatchCallback", "build_exchange", "build_coprocessor"]

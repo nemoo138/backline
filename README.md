@@ -1,6 +1,6 @@
 # EvoBackline
 
-EvoBackline 提供 `backline-decoder-runtime`。Tier 1 在同一进程内直接将连续缓冲区交给回调。EvoDecode 用它提交回放批次和实时测量结果。
+EvoBackline 提供 `backline-decoder-runtime`。Tier 1 在同一进程内直接将连续缓冲区交给回调。Tier 2 通过本机 verbs 设备在两个 CPU 端点之间收发整批数据。EvoDecode 可选择其中任一通道提交回放数据和实时测量结果。
 
 <a id="试用本地回调"></a><a id="先运行无权重示例"></a><a id="接口与使用限制"></a>
 
@@ -27,6 +27,7 @@ PASS: two complete 25-byte requests
 
 | 接下来想做什么 | 从哪里开始 |
 | --- | --- |
+| 验证本机 RDMA 设备 | [运行 Tier 2 echo](packages/decoder-runtime/README.md#tier-2-rdma) |
 | 换成自己的 Python 回调 | [回调的输入、返回值和异常](packages/decoder-runtime/README.md#在-python-中接入应用) |
 | 用 EvoDecode 回放已有帧或实时测量 | [EvoDecode 部署手册](https://github.com/qhub-cn/evo-decode/blob/main/docs/user/deployment.md) |
 | 在本机运行 Steane 解码电路 | [硬件演示 1（CPU）](INSTALL.md#from-wheel)，使用 PennyLane 和 Catalyst |

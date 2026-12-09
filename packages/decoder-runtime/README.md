@@ -22,6 +22,20 @@ with DirectSession(predict, request_size=102, queue_depth=32) as session:
 
 对于实现 `int fn(const void *rows, size_t count, uint8_t *out)` 的 C/C++ 解码器，用 `DirectSession.from_native(library, symbol, request_size=..., queue_depth=...)` 创建会话。此适配器使用 NumPy 取得原地址，分配每条一个字节的结果。运行 `python -m backline_decoder_runtime.demo --echo` 可验证原生入口（需要 NumPy 和 C++20 编译器）。
 
+<a id="tier-2-rdma"></a>
+
+## 本地 CPU 间的 RDMA
+
+安装本包、C++20 编译器、verbs 开发头文件和 `libibverbs.so.1`。第一次打开会话时会编译 C++ 桥接库。用 `ibv_devinfo -l` 查看当前进程可用的设备，选择活动端口。RoCE 需要选择该端口上有效的 GID 索引，可用 `show_gids` 查看。设备名和索引按实际环境替换。
+
+```bash
+python -m backline_decoder_runtime.rdma_echo --device rxe0 --port 1 --gid-index 0
+```
+
+`RdmaSession(callback, device=..., port=1, gid_index=0, request_size=102, reply_size=1, queue_depth=32)` 支持与 Tier 1 相同的 `call`、`submit` 和 `collect`。回调读取整批连续字节并返回每行固定长度的连续字节，调用方收到 `bytes`。每个会话在同一进程内建立两个 RC 队列对、注册两块暂存内存并直接交换连接参数。每批请求和回包各用一次带立即数的 RDMA 写入。回调和领取者收到独立的数据快照，下一批可以复用注册内存。一个工作线程依次传输每批；队列深度限制尚未领取的行数。设备或写入失败时向调用方报告错误。
+
+底层队列对、内存注册和完成通知参考上游 Catalyst 的 [RC 传输实现](https://github.com/PennyLaneAI/catalyst/tree/94ba0839ce21d695fae1ca93e4e175a71344708f/runtime/lib/transport/rdma/common)。SDK 自行连接本进程的两个端点，使用自己的请求和回包格式。
+
 ## 旧 Catalyst 通道的批量回调和编译内交换
 
 在队列深度 32、每批最多 16 条、每条 720 字节的回放中，可以这样绑定批量解码器：
