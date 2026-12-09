@@ -5,5 +5,5 @@ from .direct import DirectSession
 from .rdma import RdmaSession
 from .build import build_coprocessor
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 __all__ = ["RdmaSession", "DirectSession", "CALLBACK", "CompiledBatchCallback", "NativeCallback", "NativeBatchCallback", "build_exchange", "build_coprocessor"]

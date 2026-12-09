@@ -36,6 +36,56 @@ python -m backline_decoder_runtime.rdma_echo --device rxe0 --port 1 --gid-index 
 
 底层队列对、内存注册和完成通知参考上游 Catalyst 的 [RC 传输实现](https://github.com/PennyLaneAI/catalyst/tree/94ba0839ce21d695fae1ca93e4e175a71344708f/runtime/lib/transport/rdma/common)。SDK 自行连接本进程的两个端点，使用自己的请求和回包格式。
 
+<a id="local-gpu"></a>
+
+## 本机 CPU 与 GPU 的两种传输
+
+SDK 0.6.0 将 C++ 接口 `LocalGpuTransport` 随 wheel 一起提供。CPU 和 GPU 位于同一台机器，模型由调用方提供。两种方式都直接使用调用方的 CPU 输入数组，返回值写入另一个 CPU 输出数组。
+
+| 方式 | 输入如何进入显存 | 结果如何回到主机 |
+| --- | --- | --- |
+| `direct_pointer` | C++ 从原地址通过 CUDA 或 HIP 的异步内存拷贝上传输入 | 同一条 GPU stream 将结果复制到输出数组 |
+| `rdma_vram` | 初始化时注册 CPU 数组和显存，网卡直接写入 GPU 输入区 | 等待核函数完成后，网卡从 GPU 输出区写回 CPU 数组 |
+
+**运行硬件校验。** 需要 NumPy、与 GPU 匹配的 PyTorch，以及 PATH 中的 `nvcc` 或 `hipcc`。RDMA 方式另需支持显存注册的驱动、活动的 verbs 设备，以及能编译现有 RDMA 桥接库的 C++20 编译器和 libibverbs 开发文件。以下第二条使用 bw60 上的设备参数。
+
+```bash
+python -m backline_decoder_runtime.local_gpu_echo --transport direct_pointer --device 0
+python -m backline_decoder_runtime.local_gpu_echo --transport rdma_vram --device 0 --nic mlx5_0 --port 1 --gid-index 3
+```
+
+示例通过 `DirectSession.from_native()` 调用 C++ 函数。每条 102 字节，分别发送 1、16、32、3 条，GPU 对每个字节做异或，主机逐字节检查完整回包。这两个名称用于本机 GPU 接口；原有的 `RdmaSession` 仍用于 CPU 与 CPU 之间的收发。
+
+**在原生回调中使用。** 从已安装包定位头文件目录：
+
+```bash
+python -c 'from pathlib import Path; import backline_decoder_runtime as b; print(Path(b.__file__).parent)'
+```
+
+把该目录加入包含路径，在会话初始化时创建传输对象。CPU 输入和输出使用锁页内存，GPU 输入和输出使用位于当前设备的连续显存，四个区域互不重叠。每个 `BufferPair` 的容量以字节计。缓冲区和 stream 由调用方持有，直到销毁传输对象。
+
+```cpp
+#include "local_gpu_transport.hpp"
+
+backline::BufferPair input{cpu_input, gpu_input, input_capacity};
+backline::BufferPair output{cpu_output, gpu_output, output_capacity};
+backline::LocalGpuTransport transport(input, output, stream);
+```
+
+启用显存直写时，改用带 `backline::VerbsPort{"mlx5_0", 1, 3}` 第四个参数的构造函数。构建该回调的各编译单元统一定义 `BACKLINE_GPU_VERBS`，并链接包内 `rdma.cpp` 生成的桥接库和 `libibverbs.so.1`。直接指针方式只需要 CUDA 或 HIP 运行时。完整编译命令由随包的 `local_gpu_echo.py` 生成。
+
+每批指定实际输入和输出字节数，两者可以不同：
+
+```cpp
+transport.round_trip(cpu_input, input_bytes, output_bytes,
+    [&](void* device_in, void* device_out, backline::gpu::Stream stream) {
+        // 在该 stream 上启动应用的核函数，写入 device_out，并检查启动状态。
+        launch_model(device_in, device_out, stream);
+    });
+```
+
+会话限单个调用线程，使用创建时的 GPU 设备和 stream。第一次调用前完成其他 stream 上对这四块内存的操作；传输期间由本次调用独占缓冲区。`round_trip` 返回后可读取 CPU 输出、复用输入区。核函数或传输失败时销毁该对象，再创建新会话。
+
 ## 旧 Catalyst 通道的批量回调和编译内交换
 
 在队列深度 32、每批最多 16 条、每条 720 字节的回放中，可以这样绑定批量解码器：

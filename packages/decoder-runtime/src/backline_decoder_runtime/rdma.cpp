@@ -131,7 +131,8 @@ extern "C" void *backline_rdma_open(const char *dev, unsigned char port, unsigne
         return nullptr;
     }
 }
-extern "C" int backline_rdma_write(Session *s, int from, uint32_t length, char *error, size_t errlen) {
+extern "C" int backline_rdma_write(void *handle, int from, uint32_t length, char *error, size_t errlen) {
+    auto *s = static_cast<Session*>(handle);
     try {
         if (s->failed) throw std::runtime_error("RDMA session failed; reopen it");
         if (from != 0 && from != 1) throw std::runtime_error("invalid RDMA direction");
@@ -165,4 +166,4 @@ extern "C" int backline_rdma_write(Session *s, int from, uint32_t length, char *
         return -1;
     }
 }
-extern "C" void backline_rdma_close(Session *s) { delete s; }
+extern "C" void backline_rdma_close(void *handle) { delete static_cast<Session*>(handle); }

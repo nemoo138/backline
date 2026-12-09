@@ -73,13 +73,26 @@ python -m pip install --no-deps --no-build-isolation -e ./packages/decoder-runti
 源码修改即可被新的 Python 进程使用；已编译原生库在下一次运行时重新生成。
 不要把开发环境的 editable 路径作为用户安装依赖。
 
+## 本机 CPU 与 GPU 的 C++ 传输
+
+[SDK 指南](../packages/decoder-runtime/README.md#local-gpu)给出两种构造方式和可执行的 echo 命令。BW200 和 A100 的样例均由 `DirectSession.from_native()` 调用同一份 C++ 回调代码。
+
+在 `bw60` 的 BW200 上，原型使用每行 102 字节、每轮 5,000 行，预热后交替测量 4 轮并取中位数。每次只执行一个批次，锁页主机缓冲区和显存预先分配。两条路径执行相同的逐字节异或，结果返回 CPU 后逐字节核对。单条往返计时覆盖 SDK 调用至 CPU 取得完整回包，批量均摊耗时按整轮总时间除以 5,000 计算。
+
+| 原型传输路径 | 单条往返 | 16 条一批的均摊耗时 | 32 条一批的均摊耗时 | 32 条一批的吞吐量 |
+| --- | ---: | ---: | ---: | ---: |
+| 直接指针和 HIP 拷贝 | 55.69 µs | 3.67 µs/条 | 1.85 µs/条 | 539,331 条/秒 |
+| RDMA 显存直写 | 46.46 µs | 3.09 µs/条 | 1.56 µs/条 | 641,072 条/秒 |
+
+SDK 0.6.0 wheel 的正确性验收使用 1、16、32、3 行。BW200 的 HIP 拷贝和 `mlx5_0` 显存直写均通过；A100-SXM4-80GB 的 CUDA 拷贝通过，测试容器无法枚举 verbs 设备，A100 的 RDMA 显存直写有待硬件验证。设置 `BACKLINE_TEST_LOCAL_GPU=1` 可在回归测试中运行本机 GPU 检查，设置 `BACKLINE_TEST_RDMA_DEVICE` 同时启用显存直写；端口和 GID 通过 `BACKLINE_TEST_RDMA_PORT`、`BACKLINE_TEST_RDMA_GID_INDEX` 选择。
+
 ## 构建与验收
 
 从仓库根目录构建候选包，安装到用于测试的虚拟环境。
 
 ```bash
 python -m pip wheel --no-deps --no-build-isolation ./packages/decoder-runtime --wheel-dir ./dist
-python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.5.0-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.6.0-py3-none-any.whl
 python -m unittest discover -s packages/decoder-runtime/tests -v
 python -m backline_decoder_runtime.demo
 python demos/demo_decoder_callback.py
@@ -89,7 +102,7 @@ python demos/demo_decoder_callback.py
 
 ## 版本与发布
 
-当前 runtime 版本为 `0.5.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
+当前 runtime 版本为 `0.6.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
 发布时在你自己的 Backline fork 中审核、提交、测试，再按 Git 规范创建语义化版本
 附注 tag，并把 wheel 和 SHA256 上传到对应 Release。不要使用官方项目的发布地址
 冒充自己的包，也不要覆盖已经发布的同版本文件。
