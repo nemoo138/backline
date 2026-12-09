@@ -7,7 +7,7 @@ import tempfile
 import threading
 import unittest
 
-from backline_decoder_runtime import CALLBACK, NativeBatchCallback, NativeCallback, build_exchange
+from backline_decoder_runtime import CALLBACK, CompiledBatchCallback, NativeBatchCallback, NativeCallback, build_exchange
 
 
 class NativeTests(unittest.TestCase):
@@ -195,6 +195,39 @@ class NativeTests(unittest.TestCase):
         with NativeCallback(self.bridge, lambda row: row[0], 8, queue_depth=1):
             self.assertEqual(self.submit(bytes(8), 0)[1], 0)
             self.assertEqual(self.call(bytes(8), 4)[:2], bytes(2))
+
+    def test_compiled_echo_full_batch_tail_and_session_reset(self):
+        for _ in range(2):
+            with CompiledBatchCallback.echo8(self.bridge, queue_depth=3, batch_size=2):
+                for shot, byte in enumerate((0x7E, 0x95, 0xA1)):
+                    self.assertEqual(self.submit(bytes([byte]) + bytes(7), shot)[1], 0)
+                for shot, bit in ((1, 1), (0, 0), (2, 1)):
+                    self.assertEqual(self.call(struct.pack("<Q", shot), 4)[:2], bytes([bit, 0]))
+        with CompiledBatchCallback(self.bridge, self.bridge, "evodecode_echo8_batch",
+                                   request_size=9, queue_depth=1, batch_size=1):
+            self.assertEqual(self.submit(bytes(9), 0)[1], 0)
+            self.assertEqual(self.call(bytes(8), 4)[1], 2)
+
+    def test_deferred_audit_keeps_order_timing_and_clear_between_runs(self):
+        def predict(data, count):
+            return [data[i*8] & 1 for i in range(count)]
+
+        with NativeBatchCallback(self.bridge, predict, request_size=8, queue_depth=2,
+                                 batch_size=2, defer_audit=True) as binding:
+            for shot in (0, 1, 2, 3):
+                packet = bytes([shot]) * 8
+                self.assertEqual(self.submit(packet, shot)[1], 0)
+                if shot % 2:
+                    self.assertEqual(self.call(struct.pack("<Q", shot), 4)[:2], bytes([1, 0]))
+                    self.assertEqual(self.call(struct.pack("<Q", shot-1), 4)[:2], bytes([0, 0]))
+                    rows = binding.calls
+                    self.assertEqual([r["request_hex"] for r in rows],
+                                     [(bytes([i]) * 8).hex() for i in (shot-1, shot)])
+                    self.assertEqual([r["prediction"] for r in rows], [0, 1])
+                    self.assertTrue(all(r["decode_end_ns"] >= r["decode_start_ns"]
+                                        and r["thread_id"] != threading.get_native_id() for r in rows))
+                    self.assertIs(rows, binding.calls)
+                    rows.clear()
 
     def test_failed_batch_returns_errors_and_next_batch_can_complete(self):
         def predict(data, count):

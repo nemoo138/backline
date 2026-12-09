@@ -1,12 +1,16 @@
 # 维护 EvoBackline runtime
 
-## 从 25 字节请求定位源码
+## Tier 1 同进程 CPU
+
+`DirectSession` 在 `packages/decoder-runtime/src/backline_decoder_runtime/direct.py`。同步调用直接借用上游的连续内存，异步调用使用单个解码线程并保留输入所有者。EvoDecode 负责测量和模型调用。
+
+## 旧分片协议
 
 | 执行顺序 | 文件和入口 | 输入与输出 |
 | --- | --- | --- |
 | 1. 编译 | [build.py](../packages/decoder-runtime/src/backline_decoder_runtime/build.py) · `build_coprocessor` | 使用包内的 C++ 源码和调用方提供的路径生成共享库，返回绝对路径。 |
-| 2. 绑定 | [native_callback.py](../packages/decoder-runtime/src/backline_decoder_runtime/native_callback.py) · `NativeCallback.__enter__` | 把 Python 函数注册到库句柄。示例指定请求长 25 字节、队列深度 2。 |
-| 3. 提交 | [demo.py](../packages/decoder-runtime/src/backline_decoder_runtime/demo.py) · `main` | 通过 ctypes 声明长度、追加 4 个数据分片、提交请求编号。 |
+| 2. 绑定 | [native_callback.py](../packages/decoder-runtime/src/backline_decoder_runtime/native_callback.py) · `NativeCallback.__enter__` | 把 Python 函数注册到库句柄。旧适配器可指定请求长 25 字节、队列深度 2。 |
+| 3. 提交 | [demo.py](../packages/decoder-runtime/src/backline_decoder_runtime/demo.py) · `main` | Tier 1 示例直接提交完整缓冲区；旧 ABI 可参见 test_protocol.py。 |
 | 4. 执行 | [coprocessor.cpp](../packages/decoder-runtime/src/backline_decoder_runtime/coprocessor.cpp) · `work` | 原生线程按入队顺序取任务，经 `NativeCallback._invoke` 将原始字节交给应用函数，按编号保存返回值。 |
 | 5. 领取与关闭 | `demo.main`、`NativeCallback.__exit__` | 按编号领取结果。退出时原生库等待队列中的工作结束，清除状态并解除回调绑定。 |
 
@@ -23,7 +27,7 @@
 | AQ2/Ising 模型构造、权重加载、CPU/GPU 推理 | EvoDecode |
 | 实验配置、预测对比和结果报告 | EvoDecode |
 
-共享包接收字节数据，调用应用提供的 Python 函数，逐条回调返回一个二值预测，批量回调按输入顺序为每条请求返回一个二值预测。
+共享包接收字节数据，调用应用绑定的 Python 函数或共享库导出的原生批量函数，逐条回调返回一个二值预测，批量回调按输入顺序为每条请求返回一个二值预测。
 它不解释数据对应哪种模型，也不决定模型如何分块推理。
 旧的 EvoDecode 专用演示和模型适配器已经移除，本仓库不分发模型权重或本地实验结果。
 
@@ -31,7 +35,7 @@
 
 ![EvoBackline 架构与请求生命周期](../assets/evobackline-architecture.png)
 
-[查看高清原图](../assets/evobackline-architecture.png)。上图展示当前 EvoDecode 的本地
+[查看高清原图](../assets/evobackline-architecture.png)。上图展示旧版 EvoDecode 的本地
 `memcpy` 接入：Controller 发送数据，共享包重组分片、排队并调用 EvoDecode 的
 `predict` 回调，完成后按请求编号取回结果。CPU Coprocessor 承接回调，AQ2 的
 张量计算仍在 GPU 上执行；权重和 RT 跨块状态由 EvoDecode 管理。
@@ -75,7 +79,7 @@ python -m pip install --no-deps --no-build-isolation -e ./packages/decoder-runti
 
 ```bash
 python -m pip wheel --no-deps --no-build-isolation ./packages/decoder-runtime --wheel-dir ./dist
-python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.2.1-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.4.0-py3-none-any.whl
 python -m unittest discover -s packages/decoder-runtime/tests -v
 python -m backline_decoder_runtime.demo
 python demos/demo_decoder_callback.py
@@ -85,7 +89,7 @@ python demos/demo_decoder_callback.py
 
 ## 版本与发布
 
-当前 runtime 版本为 `0.2.1`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
+当前 runtime 版本为 `0.4.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
 发布时在你自己的 Backline fork 中审核、提交、测试，再按 Git 规范创建语义化版本
 附注 tag，并把 wheel 和 SHA256 上传到对应 Release。不要使用官方项目的发布地址
 冒充自己的包，也不要覆盖已经发布的同版本文件。

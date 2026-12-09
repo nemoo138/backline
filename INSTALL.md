@@ -2,17 +2,17 @@
 
 <a id="installation"></a>
 
-要验证字节分片、队列和 Python 回调，运行首页的[本地回调示例](README.md#本地回调示例)。本页介绍上游硬件演示：从单机 CPU 上运行 Steane 电路开始，再按需要增加 RDMA、GPU 或 FPGA。
+要运行 EvoBackline Tier 1 的直接指针通道，运行首页的[本地回调示例](README.md#本地回调示例)。下文另列上游硬件演示：从单机 CPU 上运行 Steane 电路开始，再按需要增加 RDMA、GPU 或 FPGA。
 
 <a id="choose-your-hardware"></a>
 
 ## 按硬件选择安装步骤
 
-如果只有一台 Linux CPU 主机，从[硬件演示 1（CPU）的预编译 wheel 安装步骤](#from-wheel)开始。更高档位需要在上一档环境的基础上增加相应设备和工具。
+若要复现上游硬件示例，从[硬件演示 1（CPU）的预编译 wheel 安装步骤](#from-wheel)开始。更高档位需要在上一档环境的基础上增加相应设备和工具。
 
 | 安装档位 | 通信路径 | 所需环境 | 演示 |
 | --- | --- | --- | --- |
-| [1](#tier-1--demo-1) | 单机 CPU 与 CPU，通过内存复制通信 | Linux CPU 主机、PennyLane 和 Catalyst | [1](demos/demo_1_local_cpu_to_local_cpu_memcpy.py) |
+| 1 | 同进程 CPU 直接指针 | Linux、Python、EvoBackline SDK | [本地回调](demos/demo_decoder_callback.py) |
 | [2](#tier-2--demo-1a) | 单机 CPU 与 CPU，通过 RDMA 通信 | 增加支持 `libibverbs` 的设备。可用 Soft-RoCE，也可用 RDMA 网卡 | [1a](demos/demo_1a_local_cpu_to_local_cpu_rdma.py) |
 | [3](#tier-3--gpu-demos-2-2a-3) | 远程服务器上的 CPU 与 GPU | 增加一台可通过 SSH 访问的服务器，配备 GPU 和 RDMA 网卡 | [2](demos/demo_2_remote_cpu_to_remote_gpu_triton.py)、[2a](demos/demo_2a_remote_cpu_to_remote_gpu_triton_runtime_calls.py)、[3](demos/demo_3_remote_cpu_to_remote_gpu.py) |
 | [4](#tier-4--fpga-demos-4-5) | 远程 FPGA 与服务器的 CPU 或 GPU | 增加一块通过 RDMA 网络连接服务器的 [Xilinx VPK120 开发板](https://www.amd.com/en/products/adaptive-socs-and-fpgas/evaluation-boards/vpk120.html) | [4](demos/demo_4_remote_fpga_to_remote_gpu.py)、[5](demos/demo_5_remote_fpga_to_remote_gpu_triton.py)、[基准测试](benchmarks/README.md) |
@@ -111,7 +111,7 @@ export BACKLINE_BUNDLES=~/bundles
 
 <a id="第-1-档单机-cpu-演示-1"></a>
 
-## 硬件演示 1（CPU）
+## 上游对照演示 1（CPU memcpy）
 
 <a id="system-packages"></a>
 

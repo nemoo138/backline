@@ -1,4 +1,5 @@
 """Keep a Python decode callable alive while the Backline native thread uses it."""
+from collections import deque
 import ctypes
 import operator
 import os
@@ -59,48 +60,21 @@ BATCH_CALLBACK = ctypes.CFUNCTYPE(
 )
 
 
-class NativeBatchCallback:
-    """Decode up to batch_size fixed-width requests on the pipeline's single worker."""
-
-    def __init__(self, bridge, predict_batch, *, request_size, queue_depth, batch_size):
+class _BatchPipeline:
+    def __init__(self, bridge, *, request_size, queue_depth, batch_size):
         if not 1 <= batch_size <= queue_depth <= 256:
             raise ValueError("expected 1 <= batch_size <= queue_depth <= 256")
         if not 8 <= request_size <= 4096:
             raise ValueError("request_size must be between 8 and 4096 bytes")
         self.bridge = bridge
-        self.predict_batch = predict_batch
         self.request_size = request_size
         self.queue_depth = queue_depth
         self.batch_size = batch_size
-        self.calls = []
-        self.error = None
-        self.callback = BATCH_CALLBACK(self._invoke)
         bridge.evodecode_start_batch_pipeline.argtypes = [ctypes.c_size_t, ctypes.c_size_t,
                                                           ctypes.c_size_t, BATCH_CALLBACK]
         bridge.evodecode_start_batch_pipeline.restype = ctypes.c_int
         bridge.evodecode_stop_pipeline.argtypes = []
         bridge.evodecode_stop_pipeline.restype = None
-
-    def _invoke(self, pointer, count, output):
-        started = time.perf_counter_ns()
-        try:
-            width = self.request_size
-            data = ctypes.string_at(pointer, count * width)
-            values = bytes(map(operator.index, self.predict_batch(data, count)))
-            if len(values) != count or max(values) > 1:
-                raise ValueError("expected one binary prediction per request")
-            ended = time.perf_counter_ns()
-            thread = threading.get_native_id()
-            pid = os.getpid()
-            self.calls.extend({"request_hex": data[i*width:(i+1)*width].hex(),
-                               "prediction": value, "pid": pid, "thread_id": thread,
-                               "decode_start_ns": started, "decode_end_ns": ended}
-                              for i, value in enumerate(values))
-            ctypes.memmove(output, values, count)
-            return 0
-        except BaseException:
-            self.error = traceback.format_exc()
-            return -1
 
     def __enter__(self):
         if self.bridge.evodecode_start_batch_pipeline(
@@ -111,3 +85,63 @@ class NativeBatchCallback:
 
     def __exit__(self, *_):
         self.bridge.evodecode_stop_pipeline()
+
+
+class CompiledBatchCallback(_BatchPipeline):
+    """Run a shared library's batch function directly on the native worker."""
+
+    def __init__(self, bridge, library, symbol, *, request_size, queue_depth, batch_size):
+        super().__init__(bridge, request_size=request_size, queue_depth=queue_depth, batch_size=batch_size)
+        self.library = library  # Keep the loaded CDLL alive until the worker has stopped.
+        self.callback = BATCH_CALLBACK((symbol, library))
+
+    @classmethod
+    def echo8(cls, bridge, *, queue_depth, batch_size):
+        """Return the low bit of each eight-byte row for transport benchmarks."""
+        return cls(bridge, bridge, "evodecode_echo8_batch", request_size=8,
+                   queue_depth=queue_depth, batch_size=batch_size)
+
+
+class NativeBatchCallback(_BatchPipeline):
+    """Run a Python batch function, retaining per-request audit information."""
+
+    def __init__(self, bridge, predict_batch, *, request_size, queue_depth, batch_size,
+                 defer_audit=False):
+        super().__init__(bridge, request_size=request_size, queue_depth=queue_depth, batch_size=batch_size)
+        self.predict_batch = predict_batch
+        self.error = None
+        self._calls = []
+        self._pending = deque() if defer_audit else None
+        self.callback = BATCH_CALLBACK(self._invoke)
+
+    def _record(self, data, values, started, ended, thread, pid):
+        width = self.request_size
+        self._calls.extend({"request_hex": data[i*width:(i+1)*width].hex(),
+                            "prediction": value, "pid": pid, "thread_id": thread,
+                            "decode_start_ns": started, "decode_end_ns": ended}
+                           for i, value in enumerate(values))
+
+    @property
+    def calls(self):
+        if self._pending is not None:
+            while self._pending:
+                self._record(*self._pending.popleft())
+        return self._calls
+
+    def _invoke(self, pointer, count, output):
+        started = time.perf_counter_ns()
+        try:
+            data = ctypes.string_at(pointer, count * self.request_size)
+            values = bytes(map(operator.index, self.predict_batch(data, count)))
+            if len(values) != count or max(values) > 1:
+                raise ValueError("expected one binary prediction per request")
+            record = (data, values, started, time.perf_counter_ns(), threading.get_native_id(), os.getpid())
+            if self._pending is None:
+                self._record(*record)
+            else:
+                self._pending.append(record)
+            ctypes.memmove(output, values, count)
+            return 0
+        except BaseException:
+            self.error = traceback.format_exc()
+            return -1

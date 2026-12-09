@@ -1,14 +1,12 @@
 # EvoBackline
 
-EvoBackline 提供 `backline-decoder-runtime`。它把应用提交的字节分片重组成请求，排队调用 Python 函数，再按请求编号返回结果。EvoDecode 使用它做回放和实时解码。
-
-![编号 0 的请求分成四片，经 Backline 重组为 25 字节并排队。Python 回调计算字节和的奇偶性，应用按编号领取结果 0。](assets/request-round-trip.svg)
+EvoBackline 提供 `backline-decoder-runtime`。Tier 1 在同一进程内直接将连续缓冲区交给回调。EvoDecode 用它提交回放批次和实时测量结果。
 
 <a id="试用本地回调"></a><a id="先运行无权重示例"></a><a id="接口与使用限制"></a>
 
 ## 本地回调示例
 
-准备一台 Linux 主机、Python 3.11 或更高版本，以及支持 C++20 的 `c++` 编译器。示例启动时会用这个编译器把包内的队列源码编译成临时共享库。普通 CPU 即可运行。
+使用 Linux 和 Python 3.11 或更高版本。
 
 从仓库根目录安装并运行：
 
@@ -20,12 +18,10 @@ python -m backline_decoder_runtime.demo
 ```
 
 ```text
-request 0: 25 bytes, result=0
-request 1: 25 bytes, result=1
-PASS: fragmentation, queue, callback, and result collection
+PASS: two complete 25-byte requests
 ```
 
-回调计算 25 个字节之和的奇偶性。两条请求只差一个字节，所以第一条返回 0，第二条返回 1。`PASS` 表示程序核对了回调收到的字节和按编号领取的结果。
+示例从原缓冲区读取两条完整请求，按提交顺序领取预测。
 
 <a id="接入-evodecode"></a>
 

@@ -79,6 +79,19 @@ void work() {
 }
 }
 
+// One result bit per eight-byte request, using the same batch ABI as an external decoder.
+extern "C" int backline_direct_echo8(const void *input, std::size_t count, unsigned char *output) {
+    if (!input || !output) return -1;
+    const auto *rows = static_cast<const unsigned char *>(input);
+    for (std::size_t i = 0; i < count; ++i) output[i] = rows[8 * i] & 1;
+    return 0;
+}
+
+extern "C" int evodecode_echo8_batch(const void *input, std::size_t count, unsigned char *output) {
+    if (request_width != 8) return -1;
+    return backline_direct_echo8(input, count, output);
+}
+
 extern "C" void evodecode_enable_timing(bool enabled) { timing = enabled; collect_wait_ns = 0; }
 extern "C" std::uint64_t evodecode_take_wait_ns() { return collect_wait_ns.exchange(0); }
 

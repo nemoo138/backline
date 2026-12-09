@@ -1,50 +1,32 @@
-"""Submit two fragmented byte requests and check their callback results."""
+"""Run a Tier 1 direct-buffer callback on a local CPU."""
+import argparse
 import ctypes
 from pathlib import Path
-import struct
 import tempfile
 
-from backline_decoder_runtime import NativeCallback, build_coprocessor
+from . import DirectSession, build_coprocessor
 
 
-def main() -> None:
-    with tempfile.TemporaryDirectory(prefix='backline-callback-') as directory:
-        bridge = ctypes.CDLL(str(build_coprocessor(Path(directory) / 'callback.so')))
-        call = bridge.evodecode_coprocessor
-        call.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p,
-                         ctypes.c_size_t, ctypes.c_void_p]
-        call.restype = ctypes.c_size_t
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--echo", action="store_true", help="use the compiled eight-byte bit echo")
+    args = parser.parse_args()
+    if args.echo:
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = ctypes.CDLL(str(build_coprocessor(Path(directory) / "echo.so")))
+            with DirectSession.from_native(bridge, "backline_direct_echo8", request_size=8) as session:
+                if list(session.call(bytes(8) + bytes([1]) + bytes(7))) != [0, 1]:
+                    raise RuntimeError("compiled echo returned incorrect predictions")
+        print("PASS: C++ direct-pointer echo")
+        return
 
-        def message(command, data):
-            if len(data) != 8:
-                raise ValueError('each command carries exactly eight bytes')
-            request = ctypes.create_string_buffer(data + struct.pack('<II', command, 0))
-            response = ctypes.create_string_buffer(8)
-            if call(request, 16, response, 8, None) != 8:
-                raise RuntimeError('unexpected response length')
-            if response.raw[1]:
-                raise RuntimeError(f'command {command} failed with status {response.raw[1]}')
-            return response.raw[0]
-
-        # A deliberately simple callback: return byte-sum parity, not a QEC model.
-        payloads = [bytes(range(25)), bytes([1]) + bytes(range(1, 25))]
-        with NativeCallback(bridge, lambda data: sum(data) % 2,
-                            request_size=25, queue_depth=2) as binding:
-            for shot, payload in enumerate(payloads):
-                message(1, struct.pack('<II', len(payload), 1))
-                padded = payload + bytes((-len(payload)) % 8)
-                for offset in range(0, len(padded), 8):
-                    message(2, padded[offset:offset + 8])
-                message(3, struct.pack('<Q', shot))
-            for shot, payload in enumerate(payloads):
-                prediction = message(4, struct.pack('<Q', shot))
-                if prediction != sum(payload) % 2:
-                    raise RuntimeError('callback result differs from submitted bytes')
-                print(f'request {shot}: {len(payload)} bytes, result={prediction}')
-        if binding.error or [c['request_hex'] for c in binding.calls] != [p.hex() for p in payloads]:
-            raise RuntimeError(binding.error or 'callback audit mismatch')
-        print('PASS: fragmentation, queue, callback, and result collection')
+    with DirectSession(lambda view, count: sum(view) % 2, request_size=25, queue_depth=2) as session:
+        session.submit(bytes(range(25)))
+        session.submit(bytes([1]) + bytes(range(1, 25)))
+        if [session.collect(), session.collect()] != [0, 1]:
+            raise RuntimeError("callback returned incorrect predictions")
+    print("PASS: two complete 25-byte requests")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

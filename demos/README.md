@@ -1,10 +1,11 @@
 # 硬件演示
 
-先按[硬件安装指南](../INSTALL.md#choose-your-hardware)准备环境并激活虚拟环境。**硬件演示 1（CPU）** 在本机运行 Steane 电路，适合检查 PennyLane、Catalyst、传输和解码器能否一起工作。要验证 Python 函数能否收到完整的字节请求，请运行共享包的[本地回调示例](../README.md#本地回调示例)。
+先按[硬件安装指南](../INSTALL.md#choose-your-hardware)准备环境并激活虚拟环境。**上游硬件演示 1（CPU）** 在本机运行 Steane 电路，适合检查 PennyLane、Catalyst、传输和解码器能否一起工作。要验证 Python 函数能否收到完整的字节请求，请运行共享包的[本地回调示例](../README.md#本地回调示例)。
 
 | 演示 | 控制器 → 协处理器 | 通信 | 解码器 |
 | --- | --- | --- | --- |
-| [1](demo_1_local_cpu_to_local_cpu_memcpy.py) | 本机 CPU → 本机 CPU | 同一进程内存复制 | 预编译 Steane |
+| [Tier 1](demo_decoder_callback.py) | 本机 CPU → 本机 CPU | 整条缓冲区直接传指针 | SDK 回调 |
+| [上游 1](demo_1_local_cpu_to_local_cpu_memcpy.py) | 本机 CPU → 本机 CPU | 同一进程内存复制 | 预编译 Steane |
 | [1a](demo_1a_local_cpu_to_local_cpu_rdma.py) | 本机 CPU → 本机 CPU | 同一进程 RDMA | 预编译 Steane |
 | [2](demo_2_remote_cpu_to_remote_gpu_triton.py)、[2a](demo_2a_remote_cpu_to_remote_gpu_triton_runtime_calls.py) | 服务器 CPU → 服务器 GPU | 经同一台服务器的 RDMA 网卡 | Triton 编译的 qLDPC |
 | [3](demo_3_remote_cpu_to_remote_gpu.py) | 服务器 CPU → 服务器 GPU | 经同一台服务器的 RDMA 网卡 | 预编译 Steane |
@@ -15,7 +16,7 @@
 <a id="running-demos"></a>
 <a id="tier-1--demo-1"></a>
 
-## 硬件演示 1（CPU）
+## 上游对照演示 1（CPU memcpy）
 
 以下命令从仓库根目录执行。后续演示命令均在 `demos/` 目录运行。
 
