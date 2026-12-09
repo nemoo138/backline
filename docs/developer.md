@@ -86,13 +86,19 @@ python -m pip install --no-deps --no-build-isolation -e ./packages/decoder-runti
 
 SDK 0.6.0 wheel 的正确性验收使用 1、16、32、3 行。BW200 的 HIP 拷贝和 `mlx5_0` 显存直写均通过；A100-SXM4-80GB 的 CUDA 拷贝通过，测试容器无法枚举 verbs 设备，A100 的 RDMA 显存直写有待硬件验证。设置 `BACKLINE_TEST_LOCAL_GPU=1` 可在回归测试中运行本机 GPU 检查，设置 `BACKLINE_TEST_RDMA_DEVICE` 同时启用显存直写；端口和 GID 通过 `BACKLINE_TEST_RDMA_PORT`、`BACKLINE_TEST_RDMA_GID_INDEX` 选择。
 
+## 跨机 CPU 与 GPU
+
+SDK 0.7.0 的 [跨机接口和复现命令](../packages/decoder-runtime/README.md#remote-gpu) 使用两个独立进程。CPU 端调用 `RemoteGpuClient.call(count)`，GPU 端在 `RemoteGpuWorker.serve(compute)` 内处理有效张量。两者共用 `remote_gpu.py` 的握手和生命周期，以及 `remote_verbs.c` 的队列对和内存注册。输入和回包各做一次带立即数的 RDMA 写，结束时使用零载荷通知并等待对端确认。两端各自注销内存。
+
+同一个 0.7.0 wheel 在 `login-rs3`（CPU，`mlx5_1`，端口 1，GID 索引 5）与 `bw60`（BW200，设备 0，`mlx5_0`，端口 1，GID 索引 3）之间通过双向 RoCE 硬件验证。每条输入 102 字节，每条分别回传 102 字节、1 字节。两组各跑 1、16、32、3 条，CPU 核对异或结果和输出数组尾部，两端正常结束。该验证覆盖 BW200，跨机 A100 仍待验证。
+
 ## 构建与验收
 
 从仓库根目录构建候选包，安装到用于测试的虚拟环境。
 
 ```bash
 python -m pip wheel --no-deps --no-build-isolation ./packages/decoder-runtime --wheel-dir ./dist
-python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.6.0-py3-none-any.whl
+python -m pip install --force-reinstall --no-deps ./dist/backline_decoder_runtime-0.7.0-py3-none-any.whl
 python -m unittest discover -s packages/decoder-runtime/tests -v
 python -m backline_decoder_runtime.demo
 python demos/demo_decoder_callback.py
@@ -102,7 +108,7 @@ python demos/demo_decoder_callback.py
 
 ## 版本与发布
 
-当前 runtime 版本为 `0.6.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
+当前 runtime 版本为 `0.7.0`。在 EvoDecode 中安装时，使用其 `backline` 可选依赖指定的版本。
 发布时在你自己的 Backline fork 中审核、提交、测试，再按 Git 规范创建语义化版本
 附注 tag，并把 wheel 和 SHA256 上传到对应 Release。不要使用官方项目的发布地址
 冒充自己的包，也不要覆盖已经发布的同版本文件。

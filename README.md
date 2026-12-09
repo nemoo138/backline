@@ -27,6 +27,7 @@ PASS: two complete 25-byte requests
 
 | 接下来想做什么 | 从哪里开始 |
 | --- | --- |
+| 从一台服务器的 CPU 直接读写另一台服务器的 GPU 显存 | [跨机 GPU 会话与硬件校验](packages/decoder-runtime/README.md#remote-gpu) |
 | 本机 CPU 与 GPU 之间传输数据 | [直接指针与 RDMA 显存直写](packages/decoder-runtime/README.md#local-gpu) |
 | 验证本机 RDMA 设备 | [运行 Tier 2 echo](packages/decoder-runtime/README.md#tier-2-rdma) |
 | 换成自己的 Python 回调 | [回调的输入、返回值和异常](packages/decoder-runtime/README.md#在-python-中接入应用) |

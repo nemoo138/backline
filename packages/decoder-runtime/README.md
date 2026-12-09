@@ -36,6 +36,62 @@ python -m backline_decoder_runtime.rdma_echo --device rxe0 --port 1 --gid-index 
 
 底层队列对、内存注册和完成通知参考上游 Catalyst 的 [RC 传输实现](https://github.com/PennyLaneAI/catalyst/tree/94ba0839ce21d695fae1ca93e4e175a71344708f/runtime/lib/transport/rdma/common)。SDK 自行连接本进程的两个端点，使用自己的请求和回包格式。
 
+<a id="remote-gpu"></a>
+
+## 跨机 CPU 与 GPU 的 RDMA 显存直写
+
+从 SDK 0.7.0 开始，发送机使用 `RemoteGpuClient` 注册 CPU 输入、输出数组。计算机使用 `RemoteGpuWorker` 注册同一块 GPU 上的两个连续 `torch.uint8` 张量。两台机器各需一个互通的活动 RoCE 端口，均需安装本包、C 编译器和匹配的 libibverbs 头文件及运行库。计算机还需要支持显存注册的驱动和匹配的 PyTorch。发送机只需要 CPU。
+
+以每条输入 102 字节、每条结果 1 字节、每批最多 32 条为例。计算机上的 `worker.py` 由 SSH 启动一次。把 `compute` 的内容换成自己的 GPU 计算，结果写入传入的输出张量。
+
+```python
+import sys
+import torch
+from backline_decoder_runtime import RemoteGpuWorker
+
+inputs = torch.empty(32 * 102, dtype=torch.uint8, device="cuda:0")
+outputs = torch.empty(32, dtype=torch.uint8, device="cuda:0")
+
+def compute(inputs, outputs, count):
+    torch.bitwise_and(inputs.view(count, 102)[:, 0], 1, out=outputs)
+
+with RemoteGpuWorker(inputs, outputs, request_size=102, reply_size=1,
+                     max_batch=32, nic="mlx5_0", gid_index=3) as worker:
+    worker.connect(sys.stdin, sys.stdout)
+    worker.serve(compute)
+```
+
+发送机使用同一组行宽和最大批量。把主机名、脚本位置、两端网卡及 GID 索引换成实际值。
+
+```python
+import subprocess
+from backline_decoder_runtime import RemoteGpuClient
+
+inputs, outputs = bytearray(32 * 102), bytearray(32)
+with subprocess.Popen(["ssh", "-T", "gpu-server", "python", "-u", "worker.py"],
+                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as proc:
+    with RemoteGpuClient(inputs, outputs, request_size=102, reply_size=1,
+                         max_batch=32, nic="mlx5_1", gid_index=5) as client:
+        client.connect(proc.stdout, proc.stdin)
+        inputs[0] = 7
+        client.call(1)
+        assert outputs[0] == 1
+        client.finish()
+    if proc.wait():
+        raise RuntimeError("GPU worker failed")
+```
+
+SSH 负责启动进程和交换连接参数，标准输出留给握手，日志写入标准错误。握手流应使用经过身份验证的连接，其超时由调用方设置。两端可分别设置 `port`（默认 1）和 `gid_index`（默认 0）。`timeout_ms`（默认 5000）限制每次 RDMA 完成等待，包括 GPU 端等待下一批以及 CPU 端等待计算结果。
+
+会话内可连续调用 `call(count)`，每次允许 1 到 `max_batch` 条，同时处理一批。上游直接填已注册的连续可写输入数组，网卡将有效部分写进远端 GPU 输入张量。回调结束后 SDK 等待该设备完成计算，网卡从 GPU 输出张量写回 CPU 输出数组。返回后即可读取前 `count * reply_size` 字节并复用两块数组。调用期间应独占这四块缓冲区。正常结束用 `finish()` 通知 GPU 端退出并等待确认。`close()` 释放本端资源，出错后重新建立会话。
+
+用自带示例验证整条回包和短回包。示例在 GPU 上执行逐字节异或并在 CPU 上核对结果，依次提交 1、16、32、3 条。第二种回包长度可将命令两端的 `--reply-size` 都改为 `1`。
+
+```bash
+python -m backline_decoder_runtime.remote_gpu_echo client --nic mlx5_1 --gid-index 5 --reply-size 102 -- \
+  ssh -T gpu-server python -u -m backline_decoder_runtime.remote_gpu_echo worker --nic mlx5_0 --gid-index 3 --reply-size 102
+```
+
 <a id="local-gpu"></a>
 
 ## 本机 CPU 与 GPU 的两种传输
