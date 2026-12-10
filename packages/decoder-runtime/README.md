@@ -101,13 +101,13 @@ SDK 0.6.0 将 C++ 接口 `LocalGpuTransport` 随 wheel 一起提供。CPU 和 GP
 | 方式 | 输入如何进入显存 | 结果如何回到主机 |
 | --- | --- | --- |
 | `direct_pointer` | C++ 从原地址通过 CUDA 或 HIP 的异步内存拷贝上传输入 | 同一条 GPU stream 将结果复制到输出数组 |
-| `rdma_vram` | 初始化时注册 CPU 数组和显存，网卡直接写入 GPU 输入区 | 等待核函数完成后，网卡从 GPU 输出区写回 CPU 数组 |
+| `rdma` | 初始化时注册 CPU 数组和显存，网卡直接写入 GPU 输入区 | 等待核函数完成后，网卡从 GPU 输出区写回 CPU 数组 |
 
 **运行硬件校验。** 需要 NumPy、与 GPU 匹配的 PyTorch，以及 PATH 中的 `nvcc` 或 `hipcc`。RDMA 方式另需支持显存注册的驱动、活动的 verbs 设备，以及能编译现有 RDMA 桥接库的 C++20 编译器和 libibverbs 开发文件。以下第二条使用 bw60 上的设备参数。
 
 ```bash
 python -m backline_decoder_runtime.local_gpu_echo --transport direct_pointer --device 0
-python -m backline_decoder_runtime.local_gpu_echo --transport rdma_vram --device 0 --nic mlx5_0 --port 1 --gid-index 3
+python -m backline_decoder_runtime.local_gpu_echo --transport rdma --device 0 --nic mlx5_0 --port 1 --gid-index 3
 ```
 
 示例通过 `DirectSession.from_native()` 调用 C++ 函数。每条 102 字节，分别发送 1、16、32、3 条，GPU 对每个字节做异或，主机逐字节检查完整回包。这两个名称用于本机 GPU 接口；原有的 `RdmaSession` 仍用于 CPU 与 CPU 之间的收发。

@@ -9,6 +9,9 @@ from .direct import DirectSession
 from .rdma import _build_rdma_bridge
 
 
+TRANSPORTS = ("direct_pointer", "rdma")
+
+
 def _build(tmp, hip, arch, rdma):
     source = Path(__file__).resolve().parent
     flags = []
@@ -28,18 +31,22 @@ def _build(tmp, hip, arch, rdma):
 
 
 def check_echo(transport, device=0, nic=None, port=1, gid_index=0):
+    if not isinstance(transport, str) or transport not in TRANSPORTS:
+        raise ValueError(f"invalid transport name {transport!r}; choose from {', '.join(TRANSPORTS)}")
+    if transport == "rdma" and not nic:
+        raise ValueError("rdma requires a verbs device (nic)")
+    if transport == "direct_pointer" and nic is not None:
+        raise ValueError("direct_pointer does not accept a verbs device (nic)")
+    if not 1 <= port <= 255 or not 0 <= gid_index <= 255:
+        raise ValueError("invalid verbs port or GID index")
     import numpy as np
     import torch
 
-    if transport not in ("direct_pointer", "rdma_vram") or (transport == "rdma_vram") != bool(nic):
-        raise ValueError("specify a verbs device only for rdma_vram")
-    if not 1 <= port <= 255 or not 0 <= gid_index <= 255:
-        raise ValueError("invalid verbs port or GID index")
     hip = bool(torch.version.hip)
     with torch.cuda.device(device), TemporaryDirectory(prefix="backline-local-gpu-") as directory:
         props = torch.cuda.get_device_properties(device)
         arch = props.gcnArchName.split(":")[0] if hip else f"sm_{props.major}{props.minor}"
-        lib = _build(Path(directory), hip, arch, nic is not None)
+        lib = _build(Path(directory), hip, arch, transport == "rdma")
         lib.echo_error.restype = ct.c_char_p
         lib.echo_open.argtypes = [ct.c_void_p] * 4 + [
             ct.c_size_t, ct.c_void_p, ct.c_char_p, ct.c_int, ct.c_int]
@@ -76,9 +83,9 @@ def check_echo(transport, device=0, nic=None, port=1, gid_index=0):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--transport", required=True, choices=("direct_pointer", "rdma_vram"))
+    parser.add_argument("--transport", required=True, choices=TRANSPORTS)
     parser.add_argument("--device", type=int, default=0, help="visible GPU ordinal")
-    parser.add_argument("--nic", help="verbs device, for rdma_vram")
+    parser.add_argument("--nic", help="verbs device, for rdma")
     parser.add_argument("--port", type=int, default=1)
     parser.add_argument("--gid-index", type=int, default=0)
     args = parser.parse_args()

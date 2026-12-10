@@ -66,7 +66,7 @@ python -m backline_decoder_runtime.rdma_echo --device rxe0 --port 1 --gid-index 
 python -m backline_decoder_runtime.local_gpu_echo --transport direct_pointer --device 0
 
 # CPU 与本机 GPU 通过网卡直写显存，还需要支持显存注册的驱动和 RDMA 开发环境
-python -m backline_decoder_runtime.local_gpu_echo --transport rdma_vram --device 0 --nic mlx5_0 --port 1 --gid-index 3
+python -m backline_decoder_runtime.local_gpu_echo --transport rdma --device 0 --nic mlx5_0 --port 1 --gid-index 3
 ```
 
 CPU 示例逐批核对回传字节。GPU 示例在显存中对输入做异或，再在 CPU 上核对结果。[本机 RDMA 配置](packages/decoder-runtime/README.md#tier-2-rdma) · [本机 GPU 计算函数和缓冲区](packages/decoder-runtime/README.md#local-gpu)
